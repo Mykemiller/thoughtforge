@@ -17,9 +17,9 @@ probe error, so it closes the gate even without the flag.
 ## What is gated
 | Surface | How |
 |---|---|
-| `/ask` | `app/ask/layout.tsx` → `FaradayGateBoundary behindMagicWord` |
-| `/interview`, `/interview/[slug]` | `app/interview/layout.tsx` → `FaradayGateBoundary behindMagicWord` |
-| `/podcast`, `/podcast/[episode_id]` (Panel Podcast) | `app/podcast/layout.tsx` → `FaradayGateBoundary` |
+| `/ask` | `proxy.ts` (FDY-591, before render) + `app/ask/layout.tsx` → `FaradayGateBoundary behindMagicWord` |
+| `/interview`, `/interview/[slug]` | `proxy.ts` (FDY-591) + `app/interview/layout.tsx` → `FaradayGateBoundary behindMagicWord` |
+| `/podcast`, `/podcast/[episode_id]` (Panel Podcast) | `proxy.ts` (FDY-591) + `app/podcast/layout.tsx` → `FaradayGateBoundary` |
 | `POST /api/ask`, `POST /api/interview`, `GET`/`POST /api/interview/voice` | `tfGateApiDenial(req)` at the top of each handler: 403 JSON when denied, no-op otherwise |
 
 **Not gated:** the landing page `/`, `/panel` and `/panel/[slug]` (the panelists are public), `/sitemap.xml`,
@@ -40,6 +40,17 @@ Verified locally against `next start`: with `FARADAY_GATE_ENFORCE=1` and no Supa
 `/interview/<slug>` and `/podcast` show the gate, `/`, `/panel` and `/podcast/feed.xml` do not, and `/api/ask`
 answers 403; with `TF_ACCESS_KEY` set, a locked `/ask` still shows the magic-word form; without the flag every
 surface renders normally.
+
+## FDY-591: the decision runs before any route renders
+A layout and its page render in parallel in the App Router, so when only the layout returned the gate, the page's
+server component still ran and its RSC payload reached the refused visitor (reproduced locally: every gated page's
+own text was in both the HTML and the `RSC: 1` response). `proxy.ts` now runs `tfGateDecision` (unchanged policy)
+after the magic-word wall, for the three page surfaces above, and rewrites a refusal to the internal route
+`/_faraday-gate` (`app/%5Ffaraday-gate/page.tsx`). The view and email travel in request headers the proxy sets
+(`x-tf-gate-view`, `x-tf-gate-email`); a client copy is stripped on every path the proxy sees, and the gate route
+alone (no view header) is a 404. The feed and cover art (`TF_GATE_PUBLIC_PATHS`) return before any of this. API
+routes keep `tfGateApiDenial`; the layouts keep `FaradayGateBoundary` as defense in depth. Tests:
+`src/lib/faradayGateProxy.test.ts`; end to end: `npm run smoke:gate`.
 
 ## Identity
 ThoughtForge has no email sign-in, so the only identity source is the **gate's own Supabase Auth email
