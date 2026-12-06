@@ -11,6 +11,8 @@ import { clearGateCache } from "../../lib/faraday-gate/server/check";
 import { buildFeed } from "../podcast/feed";
 import { toPublishedEpisode, type PublishedEpisode } from "../podcast/episodes";
 import { TF_GATE_PUBLIC_PATHS, tfGateDecision } from "./faradayGate";
+import { isFaradayGatedPage, isFaradayPublicPath } from "./faradayGateProxy";
+import { isGatedPath } from "./access";
 
 const ROOT = path.resolve(__dirname, "..", "..");
 const read = (p: string) => fs.readFileSync(path.join(ROOT, p), "utf8");
@@ -28,15 +30,21 @@ test("the cover art the feed points at is a static file in public/", () => {
   for (const p of TF_GATE_PUBLIC_PATHS.filter((x) => x.endsWith(".png"))) assert.ok(exists(`public${p}`), p);
 });
 
-test("the magic-word wall in proxy.ts never matches /podcast", () => {
+test("the magic-word wall never covers /podcast, and proxy.ts has no catch-all matcher", () => {
+  for (const p of ["/podcast", "/podcast/feed.xml", "/podcast/cover-600.png", "/podcast/PP-20261107-01"]) assert.equal(isGatedPath(p), false, p);
   const m = read("proxy.ts").match(/matcher:\s*\[([^\]]*)\]/);
   assert.ok(m, "proxy.ts has a matcher");
   const entries = [...m![1].matchAll(/["']([^"']+)["']/g)].map((x) => x[1]);
   assert.ok(entries.length > 0);
-  for (const e of entries) {
-    assert.ok(!e.startsWith("/podcast"), `matcher entry ${e} would cover the podcast`);
-    assert.ok(e !== "/" && !e.startsWith("/:") && !e.startsWith("/("), `matcher entry ${e} is a catch-all`);
+  for (const e of entries) assert.ok(e !== "/" && !e.startsWith("/:") && !e.startsWith("/("), `matcher entry ${e} is a catch-all`);
+});
+
+test("FDY-591: proxy.ts passes the feed and cover art through untouched, in every mode, with no gate lookup", () => {
+  for (const p of TF_GATE_PUBLIC_PATHS) {
+    assert.equal(isFaradayPublicPath(p), true, p);
+    assert.equal(isFaradayGatedPage(p), false, p);
   }
+  assert.match(read("proxy.ts"), /if \(isFaradayPublicPath\(pathname\)\) return NextResponse\.next\(\);/);
 });
 
 test("the Panel surfaces stay behind the gate", () => {
